@@ -1,0 +1,125 @@
+name: Build and Release Plugin
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect version and check existing release
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(python3 - <<'PY'
+          import re, pathlib, sys
+          text = pathlib.Path("build.gradle.kts").read_text(encoding="utf-8")
+          m = re.search(r'^\s*version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+          if not m:
+              print("Failed to find version in build.gradle.kts", file=sys.stderr)
+              sys.exit(1)
+          print(m.group(1).strip())
+          PY
+          )
+          TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists. Skipping build and release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Release ${TAG} does not exist. Proceeding with build and release."
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK 17
+        if: steps.meta.outputs.should_release == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        if: steps.meta.outputs.should_release == 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build plugin package
+        if: steps.meta.outputs.should_release == 'true'
+        run: |
+          chmod +x gradlew
+          ./gradlew buildPlugin --no-daemon
+
+      - name: Extract release notes from plugin.xml
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, re, pathlib, textwrap
+
+          version = os.environ["VERSION"]
+          xml_text = pathlib.Path("src/main/resources/META-INF/plugin.xml").read_text(encoding="utf-8")
+          xml_text = xml_text.replace("\r\n", "\n").replace("\r", "\n")
+
+          cn_match = re.search(r"<change-notes>(.*?)</change-notes>", xml_text, flags=re.DOTALL)
+          notes = ""
+          if cn_match:
+              change_notes = cn_match.group(1)
+              change_notes = re.sub(r"<!\[CDATA\[|\]\]>", "", change_notes)
+              pattern = rf"(^[ \t]*<h2>\s*v?{re.escape(version)}(?:\s*,[^<]*)?\s*</h2>.*?)(?=(?:^[ \t]*<h2>)|\Z)"
+              m = re.search(pattern, change_notes, flags=re.MULTILINE | re.DOTALL)
+              if m:
+                  notes = textwrap.dedent(m.group(1)).strip()
+
+          if not notes:
+              print(f"::warning::No matching change-notes entry found for version {version} in plugin.xml; using fallback notes.")
+              notes = f"<h2>{version}</h2>"
+
+          pathlib.Path("release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          print("Extracted release notes:")
+          print(notes)
+          PY
+
+      - name: Create GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          ASSET="build/distributions/Comma-${VERSION}.zip"
+          if [ ! -f "$ASSET" ]; then
+            echo "Expected plugin package not found: $ASSET"
+            ls -la build/distributions || true
+            exit 1
+          fi
+
+          ARGS=(
+            "$TAG"
+            "$ASSET"
+            --target "$GITHUB_SHA"
+            --title "$TAG"
+            --notes-file release-notes.md
+          )
+          if [[ "$VERSION" == *-* ]]; then
+            ARGS+=(--prerelease)
+          fi
+
+          gh release create "${ARGS[@]}"
