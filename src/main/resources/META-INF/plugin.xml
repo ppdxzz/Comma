@@ -8,7 +8,7 @@
     <name>Comma</name>
 
     <!-- A displayed Vendor name or Organization ID displayed on the Plugins Page. -->
-    <vendor email="peichenwan@gmail.com" url="https://github.com/ppdxzz/Comma">YouHaveMe</vendor>
+    <vendor email="ppdxzz@outlook.com" url="https://github.com/ppdxzz/Comma">YouHaveMe</vendor>
 
     <!-- Description of the plugin displayed on the Plugin Page and IDE Plugin Manager.
          Simple HTML elements (text formatting, paragraphs, and lists) can be added inside of <![CDATA[ ]]> tag.
@@ -21,7 +21,7 @@
             <li>To configure, open <strong>Settings | Tools | Comma</strong>. </li>
             <li>If you are not familiar with how to use this plugin, you can refer to the <a href="https://github.com/ppdxzz/Comma#readme">documentation</a>. </li>
         </ul>
-        For those who frequently operate and maintain databases, this tool should be your favorite. If you have any feedback, please click <a href="mailto:peichenwan@gmail.com">here</a> to send us an email.
+        For those who frequently operate and maintain databases, this tool should be your favorite. If you have any feedback, please click <a href="mailto:ppdxzz@outlook.com">here</a> to send us an email.
   ]]></description>
 
     <change-notes>
