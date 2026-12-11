@@ -30,11 +30,30 @@ Comma 是一款基于IntelliJ 的数据库辅助插件，可以帮助我们开�
 
 
 ### 🔥 快速使用
-你只需要选择需要转换的几行数据即可，右键选择 <code>Comma</code> ，即可完成转换，快去试试呀。
+你只需要选择需要转换的几行数据即可，右键选择 <code>Comma</code> ，即可完成转换，快去试试呀（未选中文本时也会自动尝试读取剪贴板内容直接转换并插入到光标处）。
 <p>
     <img src="image/quick_access.gif" alt="" />
 </p>
 同时快速转换也是支持快捷键，Mac用户 <code>Control+Command+ ,</code> ，而Windows用户 <code>Ctrl+Alt+ ,</code>，朋友们可以自己尝试一下。
+
+
+### ⚙️ 参数配置
+进入 **Settings | Tools | Comma** 可以根据个人习惯调整转换规则：
+
+| 参数名 | 描述 | 默认值 |
+| --- | --- | --- |
+| `Merge lines` | 最大合并行数：待转换内容不超过该行数时合并为一行输出，超过时保留多行格式 | `3` |
+| `Default to add symbols to the results` | 是否为每个转换值默认添加单引号（`'value'`）；关闭后仅用逗号分隔（适合数字型字段） | 开启 |
+| `Default to add semicolon to the after final results` | 是否在转换结果末尾默认添加分号（`;`） | 开启 |
+
+
+### ❓ 常见问题（FAQ）
+- **插件是否收费？**
+  插件完全免费且开源，没有付费版本，日后也不会推出付费版本。
+- **为什么我的 DataGrip / IDE 安装插件报错？**
+  请检查 IDE 版本是否为 **2022.2** 及以上版本，插件最低支持 `2022.2`，并持续跟进兼容 JetBrains 最新版本。
+- **在哪里查看历史更新日志和离线安装包？**
+  请前往 [GitHub Releases](https://github.com/ppdxzz/Comma/releases) 查看各版本更新日志并下载对应的 `Comma-*.zip` 安装包。
 
 
 ### 🛎 贡献和支持
