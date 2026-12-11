@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "cn.youhaveme"
-version = "1.4.4"
+version = "1.4.7"
 
 dependencies {
 }
@@ -35,7 +35,7 @@ tasks {
 
     patchPluginXml {
         sinceBuild.set("222")
-        untilBuild.set("261.*")
+        untilBuild.set("263.*")
     }
 
     signPlugin {
@@ -47,4 +47,8 @@ tasks {
     publishPlugin {
         token.set(System.getenv("PUBLISH_TOKEN"))
     }
+}
+
+sourceSets {
+    getByName("main").java.srcDirs("src/main/kotlin")
 }
