@@ -9,16 +9,13 @@ import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.SelectionModel;
-import org.apache.commons.lang3.StringUtils;
+import com.intellij.openapi.ide.CopyPasteManager;
+import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import org.jetbrains.annotations.NotNull;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
-import java.awt.*;
-import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.DataFlavor;
 import java.util.Objects;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -28,47 +25,45 @@ import java.util.regex.Pattern;
  * @author youhaveme.cn
  */
 public class CommaConvertAction extends AnAction {
-    Logger log = LoggerFactory.getLogger(CommaConvertAction.class);
+    // 只匹配完整的字符串或数值列表，重复部分使用占有量词，避免长列表递归回溯。
+    private static final String SQL_VALUE = "(?:'(?:[^']++|'')*+'|[+-]?(?:\\d++(?:\\.\\d*+)?|\\.\\d++)(?:[eE][+-]?\\d++)?)";
+    private static final Pattern CONVERTED_LIST = Pattern.compile("\\(\\s*" + SQL_VALUE + "(?:\\s*,\\s*" + SQL_VALUE + ")*+\\s*\\)\\s*;?");
 
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
         Editor editor = e.getData(CommonDataKeys.EDITOR);
         if (editor == null) {
-            throw new IllegalStateException("Required data is not available");
-        }
-        SelectionModel selectionModel = editor.getSelectionModel();
-        String clipboardContent = this.getClipboardContent();
-        // 没有选中的文本并且剪切板没有内容时不做任何处理
-        if (StringUtils.isBlank(selectionModel.getSelectedText()) && StringUtils.isBlank(clipboardContent)) {
             return;
         }
-        String pendingText = StringUtils.isBlank(selectionModel.getSelectedText()) ? clipboardContent : selectionModel.getSelectedText();
-        // 如已转换过，则不再转换，弹框提示
-        if (pendingText.contains("('") || pendingText.contains("')")) {
+        SelectionModel selectionModel = editor.getSelectionModel();
+        String selectedText = selectionModel.getSelectedText();
+        String pendingText = selectedText == null ? CopyPasteManager.getInstance().getContents(DataFlavor.stringFlavor) : selectedText;
+        if (pendingText == null || pendingText.isEmpty()) {
+            return;
+        }
+        CommaSettingsState.State settings = Objects.requireNonNull(CommaSettingsState.getInstance().getState());
+        String modifiedText;
+        // 大文本交给可取消的后台任务，避免长时间占用编辑器事件线程。
+        if (pendingText.length() >= 64 * 1024) {
+            long stamp = editor.getDocument().getModificationStamp();
+            int start = selectionModel.getSelectionStart();
+            int end = selectionModel.getSelectionEnd();
+            modifiedText = ProgressManager.getInstance().runProcessWithProgressSynchronously(() -> handleSelectedText(pendingText, settings), "Comma 正在转换文本", true, editor.getProject());
+            // 等待期间文档、选区或插入位置发生变化时，放弃写回旧结果。
+            if (editor.isDisposed() || stamp != editor.getDocument().getModificationStamp() || start != selectionModel.getSelectionStart() || end != selectionModel.getSelectionEnd()) {
+                return;
+            }
+        } else {
+            modifiedText = handleSelectedText(pendingText, settings);
+        }
+        if (modifiedText == null || modifiedText.isEmpty()) {
+            return;
+        }
+        if (modifiedText.equals(pendingText)) {
             showNotification("", "重复转换", NotificationType.WARNING, true);
             return;
         }
-        // 正则表达式匹配每行的代码并添加单引号和逗号
-        Pattern pattern = Pattern.compile("(.+)");
-        Matcher matcher = pattern.matcher(pendingText);
-        StringBuilder selectedText = new StringBuilder(1000);
-        int lineNum = 0;
-        // 这一坨后续优化一下，现在不想优化
-        if (isSymbolCheckBoxSelected()) {
-            while (matcher.find()) {
-                ++lineNum;
-                selectedText.append(" '").append(StringUtils.trim(matcher.group(1))).append("',").append("\n");
-            }
-        } else {
-            while (matcher.find()) {
-                ++lineNum;
-                selectedText.append(" ").append(StringUtils.trim(matcher.group(1))).append(",").append("\n");
-            }
-        }
-        // 处理文本缩进格式，并加上括号封装 IN语句
-        int limitMergeLines = this.getSettingLimitMergeLines();
-        String modifiedText = handleSelectedText(lineNum > limitMergeLines, selectedText.toString());
-        if (StringUtils.isNotBlank(selectionModel.getSelectedText())) {
+        if (selectedText != null) {
             WriteCommandAction.runWriteCommandAction(editor.getProject(), () -> editor.getDocument().replaceString(selectionModel.getSelectionStart(), selectionModel.getSelectionEnd(), modifiedText));
         } else {
             WriteCommandAction.runWriteCommandAction(editor.getProject(), () -> editor.getDocument().insertString(editor.getCaretModel().getOffset(), modifiedText));
@@ -86,66 +81,41 @@ public class CommaConvertAction extends AnAction {
         Notification notification = new Notification("Notice", title, content, notificationType);
         notification.notify(null);
         if (isAutoClose) {
-            Executors.newSingleThreadScheduledExecutor().schedule(notification::expire, 3, TimeUnit.SECONDS);
+            AppExecutorUtil.getAppScheduledExecutorService().schedule(notification::expire, 3, TimeUnit.SECONDS);
         }
     }
 
     /**
-     * 获取系统剪切板内容
-     * @return 剪切板内容
+     * 已转换的列表原样返回，空白输入不产生结果，其余文本按有效行数决定是否合并。
      */
-    private String getClipboardContent() {
-        Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
-        try {
-            return (String) clipboard.getData(DataFlavor.stringFlavor);
-        } catch (Exception ignored) {
+    static String handleSelectedText(String pendingText, CommaSettingsState.State settings) {
+        if (CONVERTED_LIST.matcher(pendingText.strip()).matches()) {
+            return pendingText;
+        }
+        Matcher lines = Pattern.compile(".+").matcher(pendingText);
+        StringBuilder result = new StringBuilder("(");
+        int count = 0;
+        while (lines.find()) {
+            ProgressManager.checkCanceled();
+            String value = lines.group().strip();
+            if (value.isEmpty()) {
+                continue;
+            }
+            if (count > 0) {
+                result.append(",\n ");
+            }
+            if (settings.symbolCheckBoxSelected) {
+                result.append("'").append(value.replace("'", "''")).append("'");
+            } else {
+                result.append(value);
+            }
+            count++;
+        }
+        ProgressManager.checkCanceled();
+        if (count == 0) {
             return "";
         }
+        result.append(settings.semicolonCheckBoxSelected ? ");" : ")");
+        return count > Integer.parseInt(settings.limitMergeLines) ? result.toString() : result.toString().replace("\n", "");
     }
-
-    /**
-     * 获取配置中的最大允许合并行数
-     * @return 行数: int
-     */
-    private int getSettingLimitMergeLines() {
-        CommaSettingsState.State settings = Objects.requireNonNull(CommaSettingsState.getInstance().getState());
-        return Integer.parseInt(settings.limitMergeLines);
-    }
-
-    /**
-     * 获取配置中的是否添加符号
-     * @return T or F
-     */
-    private boolean isSymbolCheckBoxSelected() {
-        CommaSettingsState.State settings = Objects.requireNonNull(CommaSettingsState.getInstance().getState());
-        return settings.symbolCheckBoxSelected;
-    }
-
-    /**
-     * 获取配置中结尾是否添加分号
-     * @return T or F
-     */
-    private boolean isSemicolonCheckBoxSelected() {
-        CommaSettingsState.State settings = Objects.requireNonNull(CommaSettingsState.getInstance().getState());
-        return settings.semicolonCheckBoxSelected;
-    }
-
-    /**
-     * 处理结果文本
-     * @param isOriginalStyle 是否输出原始样式
-     * @param selectedTextString 结果文本
-     * @return result
-     */
-    private String handleSelectedText(boolean isOriginalStyle, String selectedTextString) {
-        String result = "(";
-        if (isOriginalStyle) {
-            result += StringUtils.stripStart(StringUtils.stripEnd(selectedTextString, ",\n"), " ");
-        } else {
-            result += StringUtils.stripStart(StringUtils.stripEnd(selectedTextString, ",\n"), " ").replaceAll("\n", "");
-        }
-
-        result += isSemicolonCheckBoxSelected() ? ");" : ")";
-        return result;
-    }
-
 }

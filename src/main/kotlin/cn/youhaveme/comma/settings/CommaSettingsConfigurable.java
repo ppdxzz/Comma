@@ -1,6 +1,7 @@
 package cn.youhaveme.comma.settings;
 
 import com.intellij.openapi.options.Configurable;
+import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.util.NlsContexts;
 import org.jetbrains.annotations.Nullable;
 
@@ -39,9 +40,13 @@ public class CommaSettingsConfigurable implements Configurable {
     }
 
     @Override
-    public void apply() {
+    public void apply() throws ConfigurationException {
+        String limitMergeLines = commaSettingsComponent.getLimitMergeLinesText();
+        if (!CommaSettingsState.isValidMergeLines(limitMergeLines)) {
+            throw new ConfigurationException("合并行数必须是 0 到 " + Integer.MAX_VALUE + " 之间的整数。");
+        }
         CommaSettingsState.State settings = Objects.requireNonNull(CommaSettingsState.getInstance().getState());
-        settings.limitMergeLines = commaSettingsComponent.getLimitMergeLinesText();
+        settings.limitMergeLines = limitMergeLines;
         settings.symbolCheckBoxSelected = commaSettingsComponent.getSymbolCheckBoxSelected();
         settings.semicolonCheckBoxSelected = commaSettingsComponent.getSemicolonCheckBoxSelected();
     }

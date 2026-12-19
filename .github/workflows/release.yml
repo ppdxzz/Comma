@@ -60,11 +60,11 @@ jobs:
         if: steps.meta.outputs.should_release == 'true'
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build plugin package
+      - name: Test and build plugin package
         if: steps.meta.outputs.should_release == 'true'
         run: |
           chmod +x gradlew
-          ./gradlew buildPlugin --no-daemon
+          ./gradlew test buildPlugin --no-daemon
 
       - name: Extract release notes from plugin.xml
         if: steps.meta.outputs.should_release == 'true'

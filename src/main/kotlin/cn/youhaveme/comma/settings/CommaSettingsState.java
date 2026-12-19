@@ -19,12 +19,14 @@ import org.jetbrains.annotations.Nullable;
 )
 public class CommaSettingsState implements PersistentStateComponent<CommaSettingsState.State> {
 
+    private static final String DEFAULT_MERGE_LINES = "3";
+
     public static class State {
         /**
          * 默认最大合并行数
          */
         @NonNls
-        public String limitMergeLines = "3";
+        public String limitMergeLines = DEFAULT_MERGE_LINES;
         /**
          * 默认添加符号
          */
@@ -48,6 +50,21 @@ public class CommaSettingsState implements PersistentStateComponent<CommaSetting
 
     @Override
     public void loadState(@NotNull State state) {
+        // 兼容旧版本已保存的空值和超出整数范围的行数。
+        if (!isValidMergeLines(state.limitMergeLines)) {
+            state.limitMergeLines = DEFAULT_MERGE_LINES;
+        }
         appState = state;
+    }
+
+    /**
+     * 合并行数允许为零，且必须能用整数表示。
+     */
+    static boolean isValidMergeLines(String text) {
+        try {
+            return Integer.parseInt(text) >= 0;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 }
